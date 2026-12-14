@@ -1,6 +1,9 @@
 name: Build and release Android APKs
 
 on:
+  pull_request:
+    types: [opened, reopened, ready_for_review, synchronize, edited]
+    branches: [main]
   push:
     branches:
       - main
@@ -12,8 +15,31 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+  checks:
+    name: Release checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Check scripts and release selection
+        run: |
+          for file in android/*.sh remote/*.sh release/*.sh release/tests/*.sh; do
+            bash -n "$file"
+          done
+          bash release/tests/version_smoke.sh
+          bash release/tests/prepare_smoke.sh
+          python3 -m compileall -q custom_components
+          jq -e . .github/main-rules.json custom_components/*/manifest.json hacs.json >/dev/null
+
   build:
+    name: Build and test both APKs
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -35,7 +61,6 @@ jobs:
           CAMOVERLAY_JSON_JAR: ${{ runner.temp }}/android-json.jar
           CAMOVERLAY_RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
         run: |
-          bash release/tests/version_smoke.sh
           if [[ -n $CAMOVERLAY_RELEASE_TAG ]]; then
             version=$(release/version.sh "$CAMOVERLAY_RELEASE_TAG")
             read -r version_name version_code <<<"$version"
@@ -69,13 +94,13 @@ jobs:
           retention-days: 14
 
   release:
-    if: github.event_name == 'push' && github.ref_type == 'tag' && github.repository == 'pastukhov/hass-camoverlay'
-    needs: build
+    if: github.ref_type == 'tag' && startsWith(github.ref_name, 'v') && github.repository == 'pastukhov/camoverlay'
+    needs: [checks, build]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment: android-release
     concurrency:
-      group: android-release-${{ github.ref }}
+      group: android-release
     permissions:
       contents: write
     steps:

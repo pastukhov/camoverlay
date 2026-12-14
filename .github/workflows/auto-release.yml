@@ -1,0 +1,40 @@
+name: Prepare Android release
+
+on:
+  push:
+    branches: [main]
+  # GitHub can suppress the push event when GITHUB_TOKEN merges a PR.
+  schedule:
+    - cron: '7,27,47 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: camoverlay-publication
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    if: github.repository == 'pastukhov/camoverlay' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+      - name: Tag the oldest unreleased Android change
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          latest=$(gh release view --json tagName --jq .tagName)
+          tag=$(bash release/prepare-release.sh "$latest")
+          if [[ -n $tag ]]; then
+            # A token-created tag does not trigger push workflows. Dispatch on
+            # the tag itself to keep android-release restricted to v* tags.
+            gh workflow run build-apks.yml --ref "$tag"
+          fi

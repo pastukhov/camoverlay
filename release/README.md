@@ -7,16 +7,27 @@ CamOverlay publishes signed APKs using stable asset names.
 | Android TV | `CamOverlay-TV.apk` | `com.local.camoverlay.intercom` |
 | Android phone | `CamOverlay-Remote.apk` | `com.local.camoverlay.remote` |
 
-[Open CamOverlay directly in Komi Store](https://komistore.app/app/?repo=pastukhov%2Fhass-camoverlay) or view the [latest release](https://github.com/pastukhov/hass-camoverlay/releases/latest) on GitHub. Select the APK corresponding to the installed package. In Obtainium, set the APK filter to `CamOverlay-TV\.apk$` or `CamOverlay-Remote\.apk$`.
+[Open CamOverlay directly in Komi Store](https://komistore.app/app/?repo=pastukhov%2Fcamoverlay) or view the [latest release](https://github.com/pastukhov/camoverlay/releases/latest) on GitHub. Select the APK corresponding to the installed package. In Obtainium, set the APK filter to `CamOverlay-TV\.apk$` or `CamOverlay-Remote\.apk$`.
 
-## Publish a release
+## Pull requests and branch protection
 
-Push an increasing stable tag in the form `vMAJOR.MINOR.PATCH`, for example `v1.3.2`.
+PRs targeting `main` run both Android test suites and unsigned builds, release checks, and CodeQL for GitHub Actions, Java and Python. Only ready PRs from branches in this repository qualify for automatic merging. The write-enabled job checks the current PR head and branch rules without checking out PR code. GitHub waits for required checks, a current base and resolved conversations. Drafts and fork PRs still receive checks.
+
+From a reviewed checkout, a repository administrator can apply the rules and enable native auto-merge with GitHub CLI and jq.
 
 ```bash
-git tag -a v1.3.2 -m 'CamOverlay 1.3.2'
-git push origin refs/tags/v1.3.2
+bash release/configure-github.sh
 ```
+
+This creates or replaces the named ruleset in [main-rules.json](../.github/main-rules.json) on `pastukhov/camoverlay`. Other rulesets are unchanged. Keep the required job names in sync with the workflows. Use advanced CodeQL setup for this public repository. If the bootstrap PR was opened before the rules were active, rerun **Enable auto-merge** after configuration.
+
+## Automatic Android releases
+
+**Prepare Android release** runs on pushes to `main` and every 20 minutes to catch merges that do not trigger a push workflow. Each run selects the oldest first-parent change since the latest published release affecting either Android app's code, resources, assets, manifest, build scripts, remote dependencies or version mapping. Docs, tests and standalone Home Assistant changes do not trigger APK publication.
+
+The workflow increments the patch version and tags that commit directly. Both Android builds already derive their versions from the tag. A workflow dispatch on the tag starts **Build and release Android APKs** because a push made by GitHub Actions may suppress the tag event. Signing remains restricted to the tag environment.
+
+If a build fails, rerun that tag's workflow. If dispatch failed after tag creation, manually run **Prepare Android release** on `main`. Scheduled runs leave a pending tag alone. A tag pointing at another commit stops preparation. For a manual major or minor release, push an increasing stable tag on the reviewed main commit before automatic preparation starts.
 
 On this fork, the workflow runs both test suites, builds both APKs, and signs them with the existing TV and phone certificates. It verifies the package IDs, versions, certificates and checksums, then uploads both APKs, `SHA256SUMS` and `revision.txt` to a draft. The release becomes public after the workflow verifies the uploaded files. Rerunning the workflow can finish an interrupted draft or verify an existing public release. Branch builds produce unsigned APK artifacts for testing.
 
