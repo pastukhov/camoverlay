@@ -4,10 +4,10 @@ CamOverlay subscribes to `camoverlay/<device>/cmd` and displays notices and came
 
 ## Configure the TV
 
-1. Open CamOverlay and grant **Display over other apps**.
-2. Enter the MQTT broker host, port, login, and device name. The device name selects the MQTT topic suffix. A camera URL is optional for the legacy `pip` and `full` commands.
-3. For a TLS broker, enable **Защищённое подключение MQTT (TLS)**. If it uses a private CA, choose its PEM certificate file from the TV or USB storage. The imported certificates are scoped to CamOverlay's MQTT connection.
-4. Save and restart. Check that the service reports MQTT connected. On TVs that require an autostart setting, enable it for CamOverlay in the device settings.
+1. In CamOverlay, open **Разрешения** and grant **Display over other apps**.
+2. Under **Брокер MQTT**, enter the broker host, port, login, and device name. The device name selects the MQTT topic suffix. The **Камера** section accepts an optional URL for the legacy `pip` and `full` commands.
+3. For a TLS broker, enable **Шифрование TLS**. If it uses a private CA, choose its PEM certificate file from the TV or USB storage. The imported certificates are scoped to CamOverlay's MQTT connection.
+4. Select **Сохранить и перезапустить**. In **Обзор**, check that the service reports MQTT connected. On TVs that require an autostart setting, enable it for CamOverlay in the device settings.
 
 Grant the TV MQTT identity read access to its `cmd` and `hls_origin` topics and write access to its `availability`, `state`, and `notice_status` topics. Publishers need write access to their target TVs’ exact `cmd` topics. Give write access to `hls_origin` to the provisioning identity.
 
@@ -15,7 +15,7 @@ For live video, publish a retained UTF-8 origin such as `http://broker.example:1
 
 ## Pair an Android remote
 
-Use **Показать QR для пульта** after saving the MQTT profile. The QR contains only the broker host and port, whether it uses TLS, and the TV's MQTT ID. Enter the phone's assigned credentials and import its CA certificate, if required, on the phone.
+Use **QR для пульта** after saving the MQTT profile. The QR contains only the broker host and port, whether it uses TLS, and the TV's MQTT ID. Enter the phone's assigned credentials and import its CA certificate, if required, on the phone.
 
 ## MQTT v2 display
 

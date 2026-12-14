@@ -64,8 +64,18 @@ public class MainActivity extends Activity {
     private Switch swAutostart, swTls;
     private TextView caStatus;
     private String caPem;
-    private Button toggleBtn;
-    private TextView stService, stMqtt, stOverlay, stNotif, stBattery, diag;
+    private static final int OVERVIEW = 0, CONNECTION = 1, CAMERA = 2, PERMISSIONS = 3, DIAGNOSTICS = 4;
+    private final String[] titles = {"Обзор", "Брокер MQTT", "Камера", "Разрешения", "Диагностика"};
+    private final Button[] links = new Button[titles.length];
+    private final ScrollView[] pages = new ScrollView[titles.length];
+    private final LinearLayout[] panels = new LinearLayout[titles.length];
+    private ScrollView menu;
+    private LinearLayout detail, certificates;
+    private boolean wide;
+    private int section = -1;
+    private int nextFieldId = 200;
+    private Button toggleBtn, save, systemCa, access;
+    private TextView stService, stMqtt, stOverlay, stNotif, stBattery, diag, topic, summary;
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final Runnable ticker = new Runnable() {
@@ -78,101 +88,230 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
+        requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+        getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+                | android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN);
         prefs = new Prefs(this);
         caPem = b == null ? prefs.caPem() : b.getString("brokerCa", prefs.caPem());
         th = new Theme(this);
         tv = prefs.isTv();
 
-        ScrollView sv = new ScrollView(this);
-        sv.setBackgroundColor(th.bg);
-        sv.setFillViewport(true);
+        wide = getResources().getConfiguration().screenWidthDp >= 720;
         LinearLayout root = col();
-        int pad = dp(tv ? 28 : 18);
-        root.setPadding(pad, dp(tv ? 24 : 18), pad, dp(28));
-        sv.addView(root);
+        root.setBackgroundColor(th.bg);
+        int inset = dp(tv ? 28 : 16);
+        root.setPadding(inset, dp(tv ? 20 : 10), inset, dp(tv ? 20 : 10));
 
-        root.addView(appBar());
-
-        // ---- Readiness card ----
-        LinearLayout ready = card(root, "Готовность");
-        stService = new TextView(this);
-        stMqtt = new TextView(this);
-        stOverlay = new TextView(this);
-        stNotif = new TextView(this);
-        stBattery = new TextView(this);
-
-        toggleBtn = tonalButton(toggleLabel(), new View.OnClickListener() {
-            public void onClick(View v) { toggleService(); }
-        });
-        ready.addView(checkRow(stService, toggleBtn));
-        ready.addView(divider());
-        ready.addView(checkRow(stMqtt, null));
-        ready.addView(divider());
-        ready.addView(checkRow(stOverlay, tonalButton("Выдать", new View.OnClickListener() {
-            public void onClick(View v) { grantOverlay(); }
-        })));
-        if (Build.VERSION.SDK_INT >= 33) {
-            ready.addView(divider());
-            ready.addView(checkRow(stNotif, tonalButton("Выдать", new View.OnClickListener() {
-                public void onClick(View v) { grantNotif(); }
-            })));
+        LinearLayout body = new LinearLayout(this);
+        root.addView(body, new LinearLayout.LayoutParams(-1, 0, 1));
+        menu = new ScrollView(this);
+        LinearLayout nav = col();
+        menu.addView(nav);
+        body.addView(menu, new LinearLayout.LayoutParams(wide ? dp(tv ? 264 : 228) : -1, -1));
+        nav.setPadding(0, 0, wide ? dp(20) : 0, dp(8));
+        nav.addView(appBar());
+        stMqtt = rowLabel("");
+        stMqtt.setTextSize(fs(14, 17));
+        nav.addView(stMqtt);
+        SuiteIcons icons = new SuiteIcons(this);
+        String[] glyphs = {"view-dashboard-outline", "lan-connect", "cctv", "shield-check-outline", "pulse"};
+        for (int i = 0; i < titles.length; i++) {
+            final int index = i;
+            Button item = tonalButton(titles[i], v -> openPage(index, true));
+            item.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+            item.setBackground(th.navigation());
+            item.setTextColor(th.onBg);
+            setIcon(item, icons, glyphs[i]);
+            links[i] = item;
+            addAction(nav, item);
         }
-        if (Build.VERSION.SDK_INT >= 23) {
-            ready.addView(divider());
-            ready.addView(checkRow(stBattery, tonalButton("Настроить", new View.OnClickListener() {
-                public void onClick(View v) { grantBattery(); }
-            })));
+        if (tv) {
+            Button qr = tonalButton("QR для пульта", v -> showPairingCode());
+            setIcon(qr, icons, "qrcode-scan");
+            qr.setContentDescription("Показать QR для пульта");
+            addAction(nav, qr);
         }
-        ready.addView(divider());
-        TextView autoLabel = rowLabel("Автозапуск (OEM)");
-        ready.addView(checkRow(autoLabel, tonalButton("Открыть", new View.OnClickListener() {
-            public void onClick(View v) { openAppDetails(); }
-        })));
-        ready.addView(hint("На Xiaomi / Samsung включите автозапуск вручную в настройках системы."));
 
-        // ---- Config card ----
-        LinearLayout cfg = card(root, "Брокер MQTT и поток");
-        edHost = field(cfg, "Адрес брокера", prefs.host(), InputType.TYPE_CLASS_TEXT);
-        edPort = field(cfg, "Порт", String.valueOf(prefs.port()), InputType.TYPE_CLASS_NUMBER);
-        edUser = field(cfg, "Пользователь", prefs.user(), InputType.TYPE_CLASS_TEXT);
-        edPass = field(cfg, "Пароль", prefs.pass(),
-                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        edDevice = field(cfg, "Имя устройства (топик)", prefs.device(), InputType.TYPE_CLASS_TEXT);
-        edUrl = field(cfg, "URL камеры", prefs.url(), InputType.TYPE_CLASS_TEXT);
-
-        swTls = new Switch(this);
-        swTls.setChecked(b == null ? prefs.tls() : b.getBoolean("brokerTls", prefs.tls()));
-        cfg.addView(switchRow("Защищённое подключение MQTT (TLS)", swTls));
-        caStatus = hint("");
-        updateCaStatus();
-        cfg.addView(caStatus);
-        cfg.addView(tonalButton("Выбрать сертификат брокера с диска", v -> chooseBrokerCa()));
-        cfg.addView(tonalButton("Использовать системные сертификаты", v -> {
-            caPem = "";
-            updateCaStatus();
-        }));
-        swAutostart = new Switch(this);
-        swAutostart.setChecked(prefs.autostart());
-        cfg.addView(switchRow("Автозапуск при включении", swAutostart));
-        cfg.addView(filledButton("Сохранить и перезапустить", new View.OnClickListener() {
-            public void onClick(View v) { saveConfig(); }
-        }));
-
-        if (tv) cfg.addView(tonalButton("Показать QR для пульта", v -> showPairingCode()));
-
-        // ---- Diagnostics card ----
-        LinearLayout dg = card(root, "Диагностика");
-        diag = new TextView(this);
-        diag.setTextColor(th.onSurfaceVariant);
-        diag.setTextSize(fs(13, 16));
-        diag.setLineSpacing(dp(2), 1f);
+        detail = col();
+        body.addView(detail, new LinearLayout.LayoutParams(0, -1, 1));
+        if (!wide) {
+            Button back = tonalButton("‹  Все настройки", v -> openPage(-1, true));
+            back.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+            detail.addView(back);
+        }
+        for (int i = 0; i < titles.length; i++) {
+            ScrollView scroll = new ScrollView(this);
+            scroll.setVisibility(View.GONE);
+            detail.addView(scroll, new LinearLayout.LayoutParams(-1, -1));
+            pages[i] = scroll;
+            LinearLayout content = col();
+            scroll.addView(content);
+            panels[i] = content;
+        }
+        buildOverview();
+        buildConnection(b);
+        LinearLayout camera = card(panels[CAMERA], "Камера");
+        camera.addView(hint("Этот адрес нужен только для команд pip и full. Для уведомлений поле можно оставить пустым."));
+        edUrl = field(camera, "URL видеопотока", prefs.url(),
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        buildPermissions();
+        LinearLayout diagnostics = card(panels[DIAGNOSTICS], "Диагностика");
+        diag = hint("");
         diag.setTypeface(Typeface.MONOSPACE);
-        dg.addView(diag);
+        diag.setTextIsSelectable(true);
+        diag.setLineSpacing(dp(4), 1f);
+        diagnostics.addView(diag);
 
-        setContentView(sv);
-        if (tv) toggleBtn.requestFocus();
-
+        save = filledButton("Сохранить и перезапустить", v -> saveConfig());
+        root.addView(save);
+        android.text.TextWatcher watcher = new android.text.TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            public void afterTextChanged(android.text.Editable s) { updateDraft(); }
+        };
+        for (EditText field : new EditText[]{edHost, edPort, edUser, edPass, edDevice, edUrl}) {
+            field.addTextChangedListener(watcher);
+        }
+        swAutostart.setOnCheckedChangeListener((v, checked) -> updateDraft());
+        swTls.setOnCheckedChangeListener((v, checked) -> updateDraft());
+        updateDraft();
+        int initial = b == null ? -1 : b.getInt("section", -1);
+        if (wide && initial < 0) initial = prefs.host().isEmpty() ? CONNECTION : OVERVIEW;
+        openPage(initial, false);
+        setContentView(root);
+        if (tv && (wide || section < 0)) links[Math.max(0, section)].requestFocus();
         if (prefs.autostart() && !ControlService.RUNNING) startControl();
+    }
+
+    private void setIcon(Button button, SuiteIcons icons, String name) {
+        int side = dp(24);
+        View icon = icons.view(name, side, th.primary);
+        if (icon == null) return;
+        Bitmap image = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888);
+        icon.layout(0, 0, side, side);
+        icon.draw(new android.graphics.Canvas(image));
+        button.setCompoundDrawablesRelativeWithIntrinsicBounds(
+                new android.graphics.drawable.BitmapDrawable(getResources(), image), null, null, null);
+        button.setCompoundDrawablePadding(dp(12));
+    }
+
+    private void buildOverview() {
+        LinearLayout service = card(panels[OVERVIEW], "Сервис CamOverlay");
+        stService = rowLabel("");
+        service.addView(stService);
+        toggleBtn = tonalButton(toggleLabel(), v -> toggleService());
+        addAction(service, toggleBtn);
+        swAutostart = new Switch(this);
+        swAutostart.setId(100);
+        swAutostart.setChecked(prefs.autostart());
+        service.addView(switchRow("Запускать при включении", swAutostart));
+        LinearLayout status = card(panels[OVERVIEW], "Подключение");
+        summary = rowLabel("");
+        status.addView(summary);
+        addAction(status, tonalButton("Настроить MQTT", v -> openPage(CONNECTION, true)));
+        access = tonalButton("", v -> openPage(PERMISSIONS, true));
+        addAction(status, access);
+    }
+
+    private void buildConnection(Bundle state) {
+        LinearLayout broker = card(panels[CONNECTION], "Подключение MQTT");
+        edHost = field(broker, "Адрес брокера", prefs.host(), InputType.TYPE_CLASS_TEXT);
+        edHost.setHint("192.168.1.10");
+        edPort = field(broker, "Порт", String.valueOf(prefs.port()), InputType.TYPE_CLASS_NUMBER);
+        edDevice = field(broker, "ID устройства", prefs.device(), InputType.TYPE_CLASS_TEXT);
+        topic = hint("");
+        broker.addView(topic);
+        LinearLayout login = card(panels[CONNECTION], "Учётная запись");
+        edUser = field(login, "Пользователь", prefs.user(), InputType.TYPE_CLASS_TEXT);
+        edPass = field(login, "Пароль", prefs.pass(),
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        LinearLayout security = card(panels[CONNECTION], "Безопасность");
+        swTls = new Switch(this);
+        swTls.setChecked(state == null ? prefs.tls() : state.getBoolean("brokerTls", prefs.tls()));
+        security.addView(switchRow("Шифрование TLS", swTls));
+        certificates = col();
+        security.addView(certificates);
+        caStatus = hint("");
+        certificates.addView(caStatus);
+        addAction(certificates, tonalButton("Выбрать файл PEM", v -> chooseBrokerCa()));
+        systemCa = tonalButton("Вернуть системные сертификаты", v -> {
+            caPem = "";
+            updateDraft();
+        });
+        addAction(certificates, systemCa);
+    }
+
+    private void buildPermissions() {
+        LinearLayout area = panels[PERMISSIONS];
+        stOverlay = permission(area, "Поверх других приложений", "Открыть разрешение", v -> grantOverlay());
+        if (Build.VERSION.SDK_INT >= 33)
+            stNotif = permission(area, "Уведомления", "Разрешить уведомления", v -> grantNotif());
+        if (Build.VERSION.SDK_INT >= 23)
+            stBattery = permission(area, "Работа в фоне", "Настроить энергосбережение", v -> grantBattery());
+        LinearLayout auto = card(area, "Автозапуск");
+        auto.addView(hint("На Xiaomi и Samsung может потребоваться дополнительное разрешение на автозапуск."));
+        addAction(auto, tonalButton("Открыть настройки приложения", v -> openAppDetails()));
+    }
+
+    private TextView permission(LinearLayout parent, String title, String action, View.OnClickListener listener) {
+        LinearLayout block = card(parent, title);
+        TextView status = rowLabel("");
+        block.addView(status);
+        if (Build.VERSION.SDK_INT >= 23) addAction(block, tonalButton(action, listener));
+        return status;
+    }
+
+    private void addAction(LinearLayout parent, Button button) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.topMargin = dp(8);
+        parent.addView(button, lp);
+    }
+
+    private void openPage(int index, boolean focus) {
+        if (getCurrentFocus() instanceof EditText) {
+            android.view.inputmethod.InputMethodManager ime = (android.view.inputmethod.InputMethodManager)
+                    getSystemService(INPUT_METHOD_SERVICE);
+            ime.hideSoftInputFromWindow(getCurrentFocus().getWindowToken(), 0);
+        }
+        int previous = section;
+        section = index;
+        menu.setVisibility(wide || index < 0 ? View.VISIBLE : View.GONE);
+        detail.setVisibility(index < 0 ? View.GONE : View.VISIBLE);
+        for (int i = 0; i < pages.length; i++) {
+            pages[i].setVisibility(i == index ? View.VISIBLE : View.GONE);
+            links[i].setSelected(i == index);
+            links[i].setTextColor(i == index ? th.onPrimaryContainer : th.onBg);
+        }
+        if (index == DIAGNOSTICS || index == OVERVIEW) refresh();
+        if (focus && index < 0) links[Math.max(0, previous)].requestFocus();
+        else if (focus && index >= 0) panels[index].requestFocus(View.FOCUS_DOWN);
+    }
+
+    @Override public void onBackPressed() {
+        if (!wide && section >= 0) {
+            openPage(-1, true);
+        } else if (wide && !detail.isInTouchMode() && detail.hasFocus()) {
+            links[section].requestFocus();
+        } else if (save.isShown()) {
+            new AlertDialog.Builder(this).setTitle("Сохранить изменения?")
+                    .setPositiveButton("Сохранить и выйти", (d, which) -> { if (saveConfig()) finish(); })
+                    .setNegativeButton("Выйти без сохранения", (d, which) -> finish())
+                    .setNeutralButton("Отмена", null).show();
+        } else super.onBackPressed();
+    }
+
+    private void updateDraft() {
+        certificates.setVisibility(swTls.isChecked() ? View.VISIBLE : View.GONE);
+        systemCa.setVisibility(caPem.isEmpty() ? View.GONE : View.VISIBLE);
+        updateCaStatus();
+        String id = edDevice.getText().toString().trim();
+        topic.setText("Топик команд: camoverlay/" + (id.isEmpty() ? (tv ? "tv" : "phone") : id) + "/cmd");
+        boolean changed = pairingChanged() || !prefs.user().equals(edUser.getText().toString().trim())
+                || !prefs.pass().equals(edPass.getText().toString())
+                || !prefs.url().equals(edUrl.getText().toString().trim())
+                || swAutostart.isChecked() != prefs.autostart()
+                || !caPem.equals(prefs.caPem());
+        save.setVisibility(changed ? View.VISIBLE : View.GONE);
     }
 
     private void startControl() {
@@ -197,14 +336,26 @@ public class MainActivity extends Activity {
 
     private void grantOverlay() {
         if (Build.VERSION.SDK_INT >= 23) {
-            startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                    Uri.parse("package:" + getPackageName())));
+            try {
+                startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                        Uri.parse("package:" + getPackageName())));
+            } catch (ActivityNotFoundException unavailable) {
+                openAppDetails();
+            }
         }
     }
 
     private void grantNotif() {
-        if (Build.VERSION.SDK_INT >= 33) {
+        if (Build.VERSION.SDK_INT < 33) return;
+        if (getApplicationInfo().targetSdkVersion >= 33 && !notifOk()) {
             requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 1);
+            return;
+        }
+        try {
+            startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName()));
+        } catch (ActivityNotFoundException unavailable) {
+            openAppDetails();
         }
     }
 
@@ -214,7 +365,11 @@ public class MainActivity extends Activity {
                 startActivity(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
                         Uri.parse("package:" + getPackageName())));
             } catch (Throwable t) {
-                startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
+                try {
+                    startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
+                } catch (ActivityNotFoundException unavailable) {
+                    openAppDetails();
+                }
             }
         }
     }
@@ -223,11 +378,14 @@ public class MainActivity extends Activity {
         try {
             startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                     Uri.parse("package:" + getPackageName())));
-        } catch (Throwable ignored) {}
+        } catch (ActivityNotFoundException unavailable) {
+            Toast.makeText(this, "Откройте настройки приложения вручную", Toast.LENGTH_LONG).show();
+        }
     }
 
     @Override protected void onSaveInstanceState(Bundle state) {
         super.onSaveInstanceState(state);
+        state.putInt("section", section);
         state.putString("brokerCa", caPem);
         state.putBoolean("brokerTls", swTls.isChecked());
     }
@@ -261,7 +419,7 @@ public class MainActivity extends Activity {
                     if (isFinishing() || isDestroyed()) return;
                     caPem = certificate;
                     swTls.setChecked(true);
-                    updateCaStatus();
+                    updateDraft();
                 });
             } catch (IOException | CertificateException | SecurityException invalid) {
                 ui.post(() -> {
@@ -309,7 +467,17 @@ public class MainActivity extends Activity {
                 : "Выбран отдельный сертификат центра сертификации MQTT");
     }
 
+    private boolean pairingChanged() {
+        return !prefs.host().equals(edHost.getText().toString().trim())
+                || !String.valueOf(prefs.port()).equals(edPort.getText().toString().trim())
+                || !prefs.device().equals(edDevice.getText().toString().trim()) || prefs.tls() != swTls.isChecked();
+    }
+
     private void showPairingCode() {
+        if (pairingChanged()) {
+            Toast.makeText(this, "Сначала сохраните изменения подключения", Toast.LENGTH_LONG).show();
+            return;
+        }
         String pairing = TvPairing.uri(prefs.host(), prefs.port(), prefs.tls(), prefs.device());
         if (pairing == null) {
             Toast.makeText(this, "Сначала сохраните адрес брокера и идентификатор ТВ", Toast.LENGTH_LONG).show();
@@ -336,15 +504,27 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void saveConfig() {
-        int port = Prefs.DEF_PORT;
-        try { port = Integer.parseInt(edPort.getText().toString().trim()); } catch (Exception ignored) {}
+    private boolean saveConfig() {
+        int port;
+        try {
+            port = Integer.parseInt(edPort.getText().toString().trim());
+            if (port < 1 || port > 65535) throw new NumberFormatException();
+        } catch (NumberFormatException invalid) {
+            openPage(CONNECTION, false);
+            edPort.requestFocus();
+            edPort.setError("Укажите порт от 1 до 65535");
+            return false;
+        }
         String dev = edDevice.getText().toString().trim();
-        if (dev.length() == 0) dev = tv ? "tv" : "phone";
+        if (dev.isEmpty()) dev = tv ? "tv" : "phone";
         prefs.save(
                 edHost.getText().toString().trim(), port,
                 edUser.getText().toString().trim(), edPass.getText().toString(),
                 dev, edUrl.getText().toString().trim(), swAutostart.isChecked(), swTls.isChecked(), caPem);
+        edDevice.setText(dev);
+        edPort.setText(String.valueOf(port));
+        updateDraft();
+        openPage(OVERVIEW, true);
         // restart service to pick up new config
         Intent svc = new Intent(this, ControlService.class);
         stopService(svc);
@@ -356,6 +536,7 @@ public class MainActivity extends Activity {
             }
         }, 500);
         Toast.makeText(this, "Сохранено", Toast.LENGTH_SHORT).show();
+        return true;
     }
 
     // ---------- status ----------
@@ -381,12 +562,26 @@ public class MainActivity extends Activity {
     }
 
     private void refresh() {
-        setStatus(stService, "Сервис", ControlService.RUNNING);
-        setStatus(stMqtt, "MQTT подключён", ControlService.MQTT_CONNECTED);
-        setStatus(stOverlay, "Поверх других окон", overlayOk());
-        if (Build.VERSION.SDK_INT >= 33) setStatus(stNotif, "Уведомления", notifOk());
-        if (Build.VERSION.SDK_INT >= 23) setStatus(stBattery, "Без эконома батареи", batteryOk());
-        if (toggleBtn != null) toggleBtn.setText(toggleLabel());
+        boolean connected = ControlService.MQTT_CONNECTED;
+        boolean overlay = overlayOk();
+        setStatus(stService, ControlService.RUNNING ? "Сервис работает" : "Сервис остановлен", ControlService.RUNNING);
+        setStatus(stMqtt, connected ? "MQTT подключён" :
+                prefs.host().isEmpty() ? "MQTT не настроен" : "MQTT без связи", connected);
+        setStatus(stOverlay, overlay ? "Показ разрешён" : "Нет разрешения на показ", overlay);
+        if (stNotif != null) {
+            boolean allowed = notifOk();
+            setStatus(stNotif, allowed ? "Разрешены" : "Нет разрешения", allowed);
+        }
+        if (stBattery != null) {
+            boolean unrestricted = batteryOk();
+            setStatus(stBattery, unrestricted ? "Без ограничений" : "Включена экономия энергии", unrestricted);
+        }
+        toggleBtn.setText(toggleLabel());
+        summary.setText(prefs.host().isEmpty() ? "Укажите адрес брокера для получения команд."
+                : prefs.host() + ":" + prefs.port() + (prefs.tls() ? "  ·  TLS" : "")
+                + "\nID устройства: " + prefs.device() + "\n" + stMqtt.getText());
+        access.setText(overlay ? "Проверить разрешения" : "Разрешить показ поверх окон");
+        if (section != DIAGNOSTICS) return;
 
         long ago = ControlService.LAST_CMD_TIME == 0 ? -1
                 : (System.currentTimeMillis() - ControlService.LAST_CMD_TIME) / 1000;
@@ -405,8 +600,10 @@ public class MainActivity extends Activity {
     }
 
     private void setStatus(TextView tvw, String label, boolean ok) {
+        String text = (ok ? "●  " : "○  ") + label;
+        if (text.contentEquals(tvw.getText())) return;
         int color = ok ? th.success : th.error;
-        tvw.setText((ok ? "●  " : "○  ") + label);
+        tvw.setText(text);
         tvw.setBackground(th.chip(color));
         tvw.setTextColor(color);
         int padH = dp(12), padV = dp(7);
@@ -430,9 +627,10 @@ public class MainActivity extends Activity {
         bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.setPadding(dp(2), 0, 0, dp(16));
 
-        int badge = dp(tv ? 52 : 44);
+        int badge = dp(tv ? 44 : 40);
         TextView logo = new TextView(this);
         logo.setText("◉"); // fisheye glyph as a camera-lens mark
+        logo.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         logo.setGravity(Gravity.CENTER);
         logo.setTextColor(th.onPrimary);
         logo.setTextSize(fs(22, 26));
@@ -449,10 +647,10 @@ public class MainActivity extends Activity {
         TextView t = new TextView(this);
         t.setText("CamOverlay");
         t.setTextColor(th.onBg);
-        t.setTextSize(fs(24, 30));
+        t.setTextSize(fs(22, 24));
         t.setTypeface(Typeface.DEFAULT_BOLD);
         TextView s = new TextView(this);
-        s.setText(tv ? "Управление с пульта" : "Настройка");
+        s.setText("Настройки");
         s.setTextColor(th.onSurfaceVariant);
         s.setTextSize(fs(14, 18));
         texts.addView(t);
@@ -471,7 +669,7 @@ public class MainActivity extends Activity {
         card.setPadding(p, dp(16), p, dp(16));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = dp(14);
+        lp.topMargin = parent.getChildCount() == 0 && wide ? 0 : dp(12);
         card.setLayoutParams(lp);
 
         TextView h = new TextView(this);
@@ -486,19 +684,10 @@ public class MainActivity extends Activity {
         return card;
     }
 
-    private View divider() {
-        View v = new View(this);
-        v.setBackgroundColor(th.outline);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, dp(1) / 2 + 1));
-        v.setLayoutParams(lp);
-        v.setAlpha(0.6f);
-        return v;
-    }
-
     private TextView rowLabel(String s) {
         TextView t = new TextView(this);
         t.setText(s);
+        t.setTextSize(fs(16, 18));
         t.setTextColor(th.onBg);
         return t;
     }
@@ -512,23 +701,6 @@ public class MainActivity extends Activity {
         return t;
     }
 
-    private LinearLayout checkRow(TextView status, Button action) {
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(0, dp(8), 0, dp(8));
-        status.setTextSize(fs(15, 19));
-        row.addView(status, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        View spacer = new View(this);
-        row.addView(spacer, new LinearLayout.LayoutParams(
-                0, 1, 1f));
-
-        if (action != null) row.addView(action);
-        return row;
-    }
-
     private Button styledButton(String text, View.OnClickListener cl, boolean filled) {
         Button btn = new Button(this);
         btn.setText(text);
@@ -538,8 +710,8 @@ public class MainActivity extends Activity {
         btn.setOnClickListener(cl);
         btn.setFocusable(true);
         btn.setFocusableInTouchMode(false);
-        btn.setMinHeight(0);
-        btn.setMinimumHeight(0);
+        btn.setMinHeight(dp(48));
+        btn.setMinimumHeight(dp(48));
         if (Build.VERSION.SDK_INT >= 21) btn.setStateListAnimator(null);
         if (filled) {
             btn.setBackground(th.filledButton());
@@ -568,19 +740,13 @@ public class MainActivity extends Activity {
     }
 
     private View switchRow(String title, Switch control) {
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(0, dp(14), 0, dp(2));
-
-        TextView label = new TextView(this);
-        label.setText(title);
-        label.setTextColor(th.onBg);
-        label.setTextSize(fs(15, 19));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        label.setLayoutParams(lp);
-        row.addView(label);
+        control.setText(title);
+        control.setTextColor(th.onBg);
+        control.setTextSize(fs(16, 18));
+        control.setSwitchPadding(dp(12));
+        control.setMinimumHeight(dp(56));
+        control.setPadding(dp(8), dp(8), dp(8), dp(8));
+        control.setBackground(th.navigation());
 
         if (Build.VERSION.SDK_INT >= 21) {
             android.content.res.ColorStateList thumb = new android.content.res.ColorStateList(
@@ -592,8 +758,7 @@ public class MainActivity extends Activity {
             control.setThumbTintList(thumb);
             control.setTrackTintList(track);
         }
-        row.addView(control);
-        return row;
+        return control;
     }
 
     private EditText field(LinearLayout parent, String label, String value, int inputType) {
@@ -605,6 +770,9 @@ public class MainActivity extends Activity {
         parent.addView(l);
 
         EditText e = new EditText(this);
+        e.setId(nextFieldId++);
+        l.setLabelFor(e.getId());
+        e.setMinimumHeight(dp(48));
         e.setText(value);
         e.setInputType(inputType);
         e.setTextColor(th.onBg);

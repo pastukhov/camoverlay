@@ -1,13 +1,10 @@
 package com.local.camoverlay;
 
 import android.content.Context;
-import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.RippleDrawable;
-import android.os.Build;
 
 /**
  * A tiny Material-style design system built entirely in code (the build links only
@@ -71,15 +68,31 @@ public class Theme {
 
     public int dp(float v) { return Math.round(v * density); }
 
-    private int ripple() {
-        return dark ? 0x33FFFFFF : 0x1F000000;
+    private GradientDrawable shape(int fill, int stroke, int width) {
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(fill);
+        g.setCornerRadius(dp(14));
+        g.setStroke(dp(width), stroke);
+        return g;
     }
 
-    private static Drawable withRipple(int rippleColor, GradientDrawable content) {
-        if (Build.VERSION.SDK_INT >= 21) {
-            return new RippleDrawable(ColorStateList.valueOf(rippleColor), content, content);
+    private Drawable interactive(int fill, int border, int width, boolean selectable) {
+        android.graphics.drawable.StateListDrawable states = new android.graphics.drawable.StateListDrawable();
+        int focus = fill == primary ? onBg : primary;
+        states.addState(new int[]{android.R.attr.state_pressed},
+                shape(blend(selectable ? primaryContainer : fill, onBg, 0.16f), focus, 3));
+        if (selectable) {
+            states.addState(new int[]{android.R.attr.state_selected, android.R.attr.state_focused},
+                    shape(primaryContainer, focus, 3));
+            states.addState(new int[]{android.R.attr.state_selected}, shape(primaryContainer, primary, 1));
         }
-        return content;
+        states.addState(new int[]{android.R.attr.state_focused}, shape(fill, focus, 3));
+        states.addState(new int[]{}, shape(fill, border, width));
+        return states;
+    }
+
+    public Drawable navigation() {
+        return interactive(Color.TRANSPARENT, Color.TRANSPARENT, 0, true);
     }
 
     /** Rounded card surface with a hairline outline. */
@@ -91,29 +104,16 @@ public class Theme {
         return g;
     }
 
-    /** Filled primary button background (with a ripple on API 21+). */
     public Drawable filledButton() {
-        GradientDrawable g = new GradientDrawable();
-        g.setColor(primary);
-        g.setCornerRadius(dp(14));
-        return withRipple(0x33FFFFFF, g);
+        return interactive(primary, primary, 0, false);
     }
 
-    /** Tonal (secondary) button background. */
     public Drawable tonalButton() {
-        GradientDrawable g = new GradientDrawable();
-        g.setColor(primaryContainer);
-        g.setCornerRadius(dp(12));
-        return withRipple(ripple(), g);
+        return interactive(primaryContainer, primaryContainer, 0, false);
     }
 
-    /** Filled text-field background. */
-    public GradientDrawable field() {
-        GradientDrawable g = new GradientDrawable();
-        g.setColor(surfaceVariant);
-        g.setCornerRadius(dp(12));
-        g.setStroke(dp(1), outline);
-        return g;
+    public Drawable field() {
+        return interactive(surfaceVariant, outline, 1, false);
     }
 
     /** Soft pill behind a status chip, tinted from a base colour. */
