@@ -1,14 +1,9 @@
 name: Enable auto-merge
 
 on:
-  pull_request_target:
-    # Recheck on each head update and when a draft becomes ready.
-    branches: [main]
-    types: [opened, reopened, ready_for_review, synchronize, edited]
-
-concurrency:
-  group: codex-review-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  workflow_run:
+    workflows: ["Build and release Android APKs"]
+    types: [completed]
 
 permissions:
   contents: read
@@ -16,6 +11,12 @@ permissions:
 jobs:
   review:
     name: Verify Codex summary
+    if: github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success'
+    concurrency:
+      group: codex-review-${{ github.event.workflow_run.head_sha }}
+      cancel-in-progress: true
+    outputs:
+      pr: ${{ steps.lookup.outputs.pr }}
     runs-on: ubuntu-latest
     timeout-minutes: 32
     permissions:
@@ -26,14 +27,29 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
-          ref: ${{ github.event.pull_request.base.sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
           sparse-checkout: .github
-      - name: Require a clean Codex summary for the PR head
+      - name: Find the open PR for this build, including fork builds
+        id: lookup
         env:
           GH_TOKEN: ${{ github.token }}
-          PR: ${{ github.event.pull_request.number }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          HEAD_REPO: ${{ github.event.workflow_run.head_repository.id }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+        run: |
+          set -euo pipefail
+          pr=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls?state=open&base=main&per_page=100" |
+            jq -sr '[.[][] | select(.head.sha == env.HEAD_SHA and
+              (.head.repo.id | tostring) == env.HEAD_REPO and .head.ref == env.HEAD_BRANCH)]
+              | if length == 1 then .[0].number else empty end')
+          echo "pr=$pr" >> "$GITHUB_OUTPUT"
+      - name: Require a clean Codex summary for the PR head
+        if: steps.lookup.outputs.pr != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ steps.lookup.outputs.pr }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
           set -euo pipefail
           post_status() {
@@ -57,10 +73,7 @@ jobs:
 
   enable:
     needs: review
-    if: >-
-      github.event.pull_request.head.repo.full_name == github.repository &&
-      !github.event.pull_request.draft &&
-      github.event.pull_request.auto_merge == null
+    if: needs.review.outputs.pr != '' && github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 3
     permissions:
@@ -72,8 +85,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          PR: ${{ github.event.pull_request.number }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR: ${{ needs.review.outputs.pr }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
           set -euo pipefail
           eligible=$(gh api "repos/$GH_REPO/pulls/$PR" | jq '
