@@ -45,7 +45,7 @@ sign() {
     exit 1
   fi
   if [[ -n ${!key_password_env:-} ]]; then
-    export "$key_password_env"
+    export "${key_password_env?}"
     opts+=(--key-pass "env:$key_password_env")
   fi
   "$build_tools/apksigner" sign "${opts[@]}" --out "$out" "$input"
