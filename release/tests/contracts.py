@@ -65,8 +65,18 @@ def check_protocol():
     for kind in ("command", "reply", "state", "capabilities"):
         schema = read(PROTOCOL / f"{kind}-v2.schema.json")
         Draft202012Validator.check_schema(schema)
-        if kind != "capabilities" or kind in examples:
-            Draft202012Validator(schema).validate(examples[kind])
+        validator = Draft202012Validator(schema)
+        example = examples[kind]
+        validator.validate(example)
+        assert not validator.is_valid({**example, "v": 1}), kind
+        if kind == "command":
+            patch = {**example, "action": "settings.patch"}
+            patch.pop("expected_revision", None)
+            assert not validator.is_valid(patch), "settings.patch must require expected_revision"
+        if kind in ("reply", "state"):
+            assert not validator.is_valid({**example, "revision": -1}), kind
+        if kind == "capabilities":
+            assert not validator.is_valid({**example, "device_id": "invalid/id"}), kind
     for key in ("request_id", "action"):
         assert examples["command"][key] == examples["reply"][key], key
     assert examples["reply"]["revision"] == examples["state"]["revision"]
