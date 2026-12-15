@@ -52,6 +52,6 @@ Keep trusted backups of both keystores. The workflow loads them only in the sign
 
 ## PR quality checks
 
-The required **Release checks** job runs actionlint and ShellCheck, scans the PR commit range with Gitleaks, checks whitespace and runs Ruff. It checks JSON keys, Home Assistant translation placeholders and service options, and validates MQTT v2 examples against the published schemas. If a credential is committed, revoke it and remove it from the PR history.
+The required **Release checks** job runs actionlint and ShellCheck, requires immutable references for external workflow actions and reusable workflows, scans the PR commit range with Gitleaks, checks whitespace and runs Ruff. It checks JSON keys, Home Assistant translation placeholders and service options, and validates MQTT v2 examples against the published schemas. If a credential is committed, revoke it and remove it from the PR history.
 
 **Build and test both APKs** checks the packaged permission lists, launcher, debug flag, archive integrity and alignment. It signs disposable copies with a temporary key and verifies both signatures. Production keys stay in the tag-only signing environment. When intentionally changing permissions, explain the need in the PR and update the corresponding sorted `aapt dump permissions` output under `release/tests`.

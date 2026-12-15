@@ -1,5 +1,6 @@
 """Check the published MQTT fixtures and Home Assistant metadata from the repo root."""
 import json
+import re
 import runpy
 import subprocess
 from pathlib import Path
@@ -82,9 +83,27 @@ def check_protocol():
     assert examples["reply"]["revision"] == examples["state"]["revision"]
 
 
+def check_actions():
+    workflows = Path(".github/workflows")
+    for path in [*workflows.glob("*.yml"), *workflows.glob("*.yaml")]:
+        workflow = yaml.safe_load(path.read_text())
+        for name, job in workflow["jobs"].items():
+            for item in [job, *job.get("steps", [])]:
+                ref = item.get("uses")
+                if not ref or ref.startswith("./"):
+                    continue
+                if ref.startswith("docker://"):
+                    pinned = re.fullmatch(r"docker://[^@]+@sha256:[0-9a-f]{64}", ref)
+                else:
+                    pinned = re.fullmatch(r"[^@]+@[0-9a-f]{40}", ref)
+                if not pinned:
+                    raise ValueError(f"{path} / {name}: pin {ref} to a full commit or image digest")
+
+
 if __name__ == "__main__":
     for name in subprocess.check_output(["git", "ls-files", "-z", "*.json"], text=True).split("\0"):
         if name:
             read(Path(name))
+    check_actions()
     check_integration()
     check_protocol()
