@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 from homeassistant.components import mqtt
 from homeassistant.core import HomeAssistant, callback

@@ -28,6 +28,33 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+          fetch-depth: 0
+      - name: Validate GitHub Actions and shell scripts
+        run: |
+          curl -fsSL --retry 3 https://github.com/rhysd/actionlint/releases/download/v1.7.9/actionlint_1.7.9_linux_amd64.tar.gz -o "$RUNNER_TEMP/actionlint.tar.gz"
+          echo "233b280d05e100837f4af1433c7b40a5dcb306e3aa68fb4f17f8a7f45a7df7b4  $RUNNER_TEMP/actionlint.tar.gz" | sha256sum -c
+          tar -xzf "$RUNNER_TEMP/actionlint.tar.gz" -C "$RUNNER_TEMP" actionlint
+          "$RUNNER_TEMP/actionlint"
+          git ls-files -z '*.sh' | xargs -0 shellcheck -x -P remote -S warning
+      - name: Check PR commits for secrets and whitespace errors
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          git diff --check "$BASE...$HEAD_SHA"
+          curl -fsSL --retry 3 https://github.com/gitleaks/gitleaks/releases/download/v8.24.3/gitleaks_8.24.3_linux_x64.tar.gz -o "$RUNNER_TEMP/gitleaks.tar.gz"
+          echo "9991e0b2903da4c8f6122b5c3186448b927a5da4deef1fe45271c3793f4ee29c  $RUNNER_TEMP/gitleaks.tar.gz" | sha256sum -c
+          tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C "$RUNNER_TEMP" gitleaks
+          "$RUNNER_TEMP/gitleaks" git --redact --log-opts="$BASE..$HEAD_SHA" .
+      - name: Check Python, Home Assistant translations, services and MQTT schemas
+        run: |
+          python3 -m venv "$RUNNER_TEMP/checks"
+          source "$RUNNER_TEMP/checks/bin/activate"
+          python -m pip install --only-binary=:all: ruff==0.11.12 PyYAML==6.0.2 jsonschema==4.23.0
+          ruff check --select E9,F,B,ASYNC,S custom_components android/refresh-mdi.py
+          ruff check release/tests
+          python release/tests/contracts.py
       - name: Check scripts and release selection
         run: |
           for file in android/*.sh remote/*.sh release/*.sh release/tests/*.sh; do
@@ -74,6 +101,7 @@ jobs:
           remote/tests/run.sh
           android/build.sh --unsigned "$RUNNER_TEMP/camoverlay-apks/CamOverlay-TV-unsigned.apk"
           remote/build.sh --unsigned "$RUNNER_TEMP/camoverlay-apks/CamOverlay-Remote-unsigned.apk"
+          bash release/tests/apks.sh "$RUNNER_TEMP/camoverlay-apks"
           cd "$RUNNER_TEMP/camoverlay-apks"
           if [[ -n $CAMOVERLAY_RELEASE_TAG ]]; then
             for apk in CamOverlay-TV-unsigned.apk CamOverlay-Remote-unsigned.apk; do

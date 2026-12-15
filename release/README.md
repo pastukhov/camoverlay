@@ -49,3 +49,9 @@ The fork uses the GitHub Actions environment `android-release`, scoped to tags m
 | `CAMOVERLAY_REMOTE_KEYSTORE_PASSWORD` | Phone keystore password |
 
 Keep trusted backups of both keystores. The workflow loads them only in the signing step and verifies their certificate fingerprints before publication. For local signing, export the key paths and passwords as documented in [TV build](../android/README.md) and [phone build](../remote/README.md). Run `release/sign-apks.sh <artifact-dir> <tag> <full-reviewed-sha> <new-output-dir>` with the unsigned artifact from that tag.
+
+## PR quality checks
+
+The required **Release checks** job runs actionlint and ShellCheck, scans the PR commit range with Gitleaks, checks whitespace and runs Ruff. It checks JSON keys, Home Assistant translation placeholders and service options, and validates MQTT v2 examples against the published schemas. If a credential is committed, revoke it and remove it from the PR history.
+
+**Build and test both APKs** checks the packaged permission lists, launcher, debug flag, archive integrity and alignment. It signs disposable copies with a temporary key and verifies both signatures. Production keys stay in the tag-only signing environment. When intentionally changing permissions, explain the need in the PR and update the corresponding sorted `aapt dump permissions` output under `release/tests`.

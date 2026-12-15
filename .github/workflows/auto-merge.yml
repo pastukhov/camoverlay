@@ -42,7 +42,7 @@ jobs:
               -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" >/dev/null
           }
           post_status pending "Waiting for Codex on this commit"
-          for attempt in {1..90}; do
+          for _ in {1..90}; do
             result=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/issues/$PR/comments?per_page=100" |
               jq -er --arg sha "$HEAD_SHA" -f .github/codex-review.jq)
             case "$result" in
