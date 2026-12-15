@@ -19,7 +19,9 @@ From a reviewed checkout, a repository administrator can apply the rules and ena
 bash release/configure-github.sh
 ```
 
-This creates or replaces the named ruleset in [main-rules.json](../.github/main-rules.json) on `pastukhov/camoverlay`. Other rulesets are unchanged. Keep the required job names in sync with the workflows. Use advanced CodeQL setup for this public repository. If the bootstrap PR was opened before the rules were active, rerun **Enable auto-merge** after configuration.
+This creates or replaces the two named rulesets in [main-rules.json](../.github/main-rules.json) and [codex-rules.json](../.github/codex-rules.json) on `pastukhov/camoverlay`. Other rulesets are unchanged. Keep the required job names in sync with the workflows. Use advanced CodeQL setup for this public repository. If the bootstrap PR was opened before the rules were active, rerun **Enable auto-merge** after configuration.
+
+The required **Codex review** job waits up to 30 minutes for the official Codex bot summary on the current head SHA. Only a completed code review with no findings passes. Resolving conversations alone is insufficient. After a push, request `@codex review` if automatic reviews are disabled. After a timeout, rerun failed jobs once the summary appears. The second ruleset enforces this for manual merges and already queued PRs.
 
 ## Automatic Android releases
 

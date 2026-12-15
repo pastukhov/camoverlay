@@ -35,6 +35,7 @@ jobs:
           done
           bash release/tests/version_smoke.sh
           bash release/tests/prepare_smoke.sh
+          bash release/tests/review_smoke.sh
           python3 -m compileall -q custom_components
           jq -e . .github/main-rules.json custom_components/*/manifest.json hacs.json >/dev/null
 
