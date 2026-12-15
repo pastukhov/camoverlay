@@ -2,14 +2,52 @@ name: Enable auto-merge
 
 on:
   pull_request:
+    # Recheck on each head update and when a draft becomes ready.
     branches: [main]
     types: [opened, reopened, ready_for_review, synchronize, edited]
+
+concurrency:
+  group: codex-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
 
 jobs:
+  review:
+    name: Codex review
+    runs-on: ubuntu-latest
+    timeout-minutes: 32
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          sparse-checkout: .github
+      - name: Require a clean Codex summary for the PR head
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          for attempt in {1..90}; do
+            result=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/issues/$PR/comments?per_page=100" |
+              jq -er --arg sha "$HEAD_SHA" -f .github/codex-review.jq)
+            case "$result" in
+              clean) echo "Clean Codex review for $HEAD_SHA"; exit 0 ;;
+              waiting) sleep 20 ;;
+              *) echo "::error::Codex reported findings for $HEAD_SHA. Fix and request a new review."; exit 1 ;;
+            esac
+          done
+          echo "::error::Missing completed Codex review for $HEAD_SHA. Request review and rerun this job."
+          exit 1
+
   enable:
+    needs: review
     if: >-
       github.event.pull_request.head.repo.full_name == github.repository &&
       !github.event.pull_request.draft &&
