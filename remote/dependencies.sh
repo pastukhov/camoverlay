@@ -19,7 +19,7 @@ fetch_remote_jar() {
     return
   fi
   download=$(mktemp "$destination.XXXXXXXX")
-  if curl --proto '=https' -fsSL --retry 2 -o "$download" "https://repo.maven.apache.org/maven2/$artifact" &&
+  if bash "$(dirname -- "${BASH_SOURCE[0]}")/../release/download-maven.sh" "$artifact" "$download" &&
       sha256sum --status -c <<<"$digest  $download"; then
     mv -- "$download" "$destination"
     return

@@ -49,6 +49,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 mkdir -p "$tmp/classes" "$(dirname -- "$output")"
 mapfile -d '' -t sources < <(find "$app_dir/src" -name '*.java' -print0 | LC_ALL=C sort -z)
+sources+=("$app_dir/../android/src/com/local/camoverlay/SetupLink.java")
 "$javac" --release 8 -encoding UTF-8 -classpath "$android_jar:$remote_paho:$remote_zxing" -d "$tmp/classes" "${sources[@]}"
 (cd "$tmp/classes" && "${JAVA_HOME:+"$JAVA_HOME/bin/"}jar" cf "$tmp/remote.jar" .)
 "$build_tools/d8" --min-api 26 --lib "$android_jar" --output "$tmp" "$tmp/remote.jar" "$remote_paho" "$remote_zxing"

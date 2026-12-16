@@ -27,6 +27,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import org.json.JSONObject;
+import com.local.camoverlay.SetupLink;
 
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
@@ -158,7 +159,7 @@ public final class MainActivity extends Activity {
         action(targets, "Добавить вручную", false, () -> {
             if (hub.profile() == null) showBroker(null); else deviceDialog(null);
         });
-        LinearLayout pairing = disclosure(targets, "Добавить по QR");
+        LinearLayout pairing = disclosure(targets, "Добавить по QR", hub.devices().isEmpty());
         action(pairing, "Камера", false, () -> startActivityForResult(new Intent(this, QrActivity.class), REQUEST_QR_CAMERA));
         action(pairing, "Открыть изображение", false, () -> openDocument("image/*", REQUEST_QR_IMAGE));
         EditText code = edit(pairing, "Ссылка сопряжения", "", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
@@ -192,6 +193,9 @@ public final class MainActivity extends Activity {
         private final LinearLayout fields = dialogFields();
         private final BrokerProfile previous = hub.profile();
         private final BrokerProfile.Pair pair;
+        private final SetupLink setup;
+        private EditText tvId, camera;
+        private CheckBox auto;
         private final EditText host;
         private final EditText port;
         private final EditText login;
@@ -205,9 +209,19 @@ public final class MainActivity extends Activity {
         private AlertDialog dialog;
 
         BrokerForm(BrokerProfile.Pair pair) {
+            this(pair, null);
+        }
+
+        BrokerForm(BrokerProfile.Pair pair, SetupLink setup) {
+            this.setup = setup;
             this.pair = pair;
+            if (setup != null) {
+                label(fields, "ТВ " + setup.endpoint.getAddress().getHostAddress()
+                        + " · Введите данные телевизора. Данные пульта вводятся отдельно.", 15, ACCENT);
+                tvId = edit(fields, "ID телевизора", "tv", InputType.TYPE_CLASS_TEXT);
+            }
             BrokerProfile seed = pair == null ? previous : pair.profile;
-            boolean familiar = previous != null && seed != null && seed.address().equals(previous.address());
+            boolean familiar = setup == null && previous != null && seed != null && seed.address().equals(previous.address());
             host = edit(fields, "DNS-имя или IP", seed == null ? "" : seed.host,
                     InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
             port = edit(fields, "Порт", seed == null ? "8883" : Integer.toString(seed.port), InputType.TYPE_CLASS_NUMBER);
@@ -219,6 +233,10 @@ public final class MainActivity extends Activity {
             if (familiar) {
                 certificate = previous.ca;
                 certEndpoint = previous.address();
+            }
+            if (pair != null && !familiar && !pair.profile.ca.isEmpty()) {
+                certificate = pair.profile.ca;
+                certEndpoint = pair.profile.address();
             }
             caStatus = label(fields, "", 14, SOFT);
             refreshCa();
@@ -234,16 +252,25 @@ public final class MainActivity extends Activity {
             });
             restricted = check(fields, "Приватные топики разрешены только учётным записям TLS для выбранных ТВ",
                     familiar && previous.restricted);
+            if (setup != null) {
+                restricted.setVisibility(View.GONE);
+                camera = edit(fields, "URL камеры (необязательно)", "",
+                        InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+                camera.setSaveEnabled(false);
+                auto = check(fields, "Автозапуск на ТВ", true);
+            }
             if (pair != null) label(fields, "Телевизор из QR · " + pair.device, 14, ACCENT);
         }
 
         void show() {
-            dialog = editDialog(pair == null ? "Брокер MQTT" : "Подтвердить параметры из QR", fields);
+            dialog = editDialog(setup != null ? "Настроить телевизор" : pair == null ? "Брокер MQTT" : "Подтвердить параметры из QR", fields);
             if (dialog.getWindow() != null) dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
             dialog.setOnDismissListener(ignored -> {
                 if (brokerForm == this) brokerForm = null;
             });
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> safe(this::save));
+            Button saveButton = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+            if (setup != null) saveButton.setText("Отправить на ТВ");
+            saveButton.setOnClickListener(v -> safe(this::save));
         }
 
         private BrokerProfile endpoint() {
@@ -280,6 +307,10 @@ public final class MainActivity extends Activity {
             }
             BrokerProfile configured = new BrokerProfile(address.host, address.port, address.tls, value(login),
                     password.getText().toString(), certificate, restricted.isChecked());
+            if (setup != null) {
+                sendSetup(configured, Wire.requireId(value(tvId)));
+                return;
+            }
             hub.setProfile(configured);
             selected.retainAll(devicesById().keySet());
             if (pair != null) {
@@ -290,10 +321,71 @@ public final class MainActivity extends Activity {
             dialog.dismiss();
             render();
         }
+
+        private void sendSetup(BrokerProfile profile, String id) throws Exception {
+            String pem = certificate.isEmpty() ? "" : "-----BEGIN CERTIFICATE-----\n"
+                    + Base64.getMimeEncoder(64, new byte[]{10}).encodeToString(Base64.getDecoder().decode(certificate))
+                    + "\n-----END CERTIFICATE-----";
+            if (pem.length() > 32768 || value(camera).length() > 2048) {
+                throw new IllegalArgumentException("Слишком длинный URL или сертификат");
+            }
+            String data = new JSONObject().put("host", profile.host).put("port", profile.port)
+                    .put("tls", profile.tls).put("user", profile.login).put("password", profile.secret)
+                    .put("ca", pem).put("device", id).put("url", value(camera))
+                    .put("auto", auto.isChecked()).toString();
+            Button send = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+            dialog.setCancelable(false);
+            dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setEnabled(false);
+            send.setEnabled(false);
+            send.setText("Отправка…");
+            new Thread(() -> {
+                try {
+                    setup.send(data);
+                    runOnUiThread(() -> {
+                        if (isDestroyed() || isFinishing() || brokerForm != this) return;
+                        dialog.dismiss();
+                        new AlertDialog.Builder(MainActivity.this).setTitle("Подтвердите настройки на ТВ")
+                                .setMessage("Нажмите «Применить» на телевизоре. Затем укажите отдельные данные MQTT для пульта.")
+                                .setPositiveButton("Настроить пульт", (d, w) -> {
+                                    BrokerProfile route = new BrokerProfile(profile.host, profile.port,
+                                            profile.tls, "", "", profile.ca, false);
+                                    showBroker(new BrokerProfile.Pair(route, id));
+                                }).setNegativeButton("Позже", null).show();
+                    });
+                } catch (Exception failed) {
+                    runOnUiThread(() -> {
+                        if (isDestroyed() || isFinishing() || brokerForm != this) return;
+                        dialog.setCancelable(true);
+                        dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setEnabled(true);
+                        send.setEnabled(true);
+                        send.setText("Повторить");
+                        error("Проверьте общую сеть Wi-Fi и откройте новый QR, если прошло 5 минут.");
+                    });
+                }
+            }, "send-tv-settings").start();
+        }
     }
 
     private void confirmPair(String content) {
+        if (content != null && content.trim().startsWith(SetupLink.PREFIX)) {
+            error("Для первичной настройки отсканируйте QR с экрана ТВ камерой пульта.");
+            return;
+        }
         safe(() -> showBroker(BrokerProfile.parsePair(content)));
+    }
+
+    private void confirmCameraCode(String content) {
+        safe(() -> {
+            if (content != null && content.startsWith(SetupLink.PREFIX)) {
+                SetupLink link = SetupLink.parse(content);
+                new AlertDialog.Builder(this).setTitle("Код на ТВ · " + link.verificationCode())
+                        .setMessage("Сверьте шесть цифр на экране телевизора. Вводите данные только для своего ТВ.")
+                        .setPositiveButton("Код совпадает", (d, w) -> {
+                            brokerForm = new BrokerForm(null, link);
+                            brokerForm.show();
+                        }).setNegativeButton("Отмена", null).show();
+            } else showBroker(BrokerProfile.parsePair(content));
+        });
     }
 
     private void controls() {
@@ -635,7 +727,7 @@ public final class MainActivity extends Activity {
         super.onActivityResult(request, result, intent);
         if (result != RESULT_OK || intent == null) return;
         if (request == REQUEST_QR_CAMERA) {
-            confirmPair(intent.getStringExtra(QrActivity.RESULT));
+            confirmCameraCode(intent.getStringExtra(QrActivity.RESULT));
         } else if (request == REQUEST_CA && brokerForm != null && intent.getData() != null) {
             brokerForm.importCa(intent.getData());
         } else if (request == REQUEST_QR_IMAGE && intent.getData() != null) {

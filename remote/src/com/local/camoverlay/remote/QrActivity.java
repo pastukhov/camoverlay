@@ -18,6 +18,7 @@ import com.google.zxing.PlanarYUVLuminanceSource;
 import com.google.zxing.RGBLuminanceSource;
 import com.google.zxing.common.HybridBinarizer;
 import com.google.zxing.qrcode.QRCodeReader;
+import com.local.camoverlay.SetupLink;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -129,7 +130,8 @@ public final class QrActivity extends Activity implements SurfaceHolder.Callback
             PlanarYUVLuminanceSource frame = new PlanarYUVLuminanceSource(
                     data, width, height, 0, 0, width, height, false);
             String content = new QRCodeReader().decode(new BinaryBitmap(new HybridBinarizer(frame))).getText();
-            BrokerProfile.parsePair(content);
+            if (content.startsWith(SetupLink.PREFIX)) SetupLink.parse(content);
+            else BrokerProfile.parsePair(content);
             runOnUiThread(() -> {
                 if (!isFinishing() && current == generation) {
                     setResult(RESULT_OK, new Intent().putExtra(RESULT, content));
