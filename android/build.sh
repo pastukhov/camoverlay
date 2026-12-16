@@ -49,9 +49,7 @@ trap 'rm -r -- "$tmp"' EXIT
 mkdir -p "$tmp/classes" "$(dirname -- "$output")"
 zxing_jar=${CAMOVERLAY_TV_ZXING_JAR:-"$tmp/zxing-core-3.3.0.jar"}
 if [[ -z ${CAMOVERLAY_TV_ZXING_JAR:-} ]]; then
-  curl --fail --silent --show-error --location \
-    https://repo.maven.apache.org/maven2/com/google/zxing/core/3.3.0/core-3.3.0.jar \
-    --output "$zxing_jar"
+  bash "$app_dir/../release/download-maven.sh" com/google/zxing/core/3.3.0/core-3.3.0.jar "$zxing_jar"
 fi
 zxing_hash=$(sha256sum -- "$zxing_jar")
 if [[ ${zxing_hash%% *} != bba7724e02a997cec38213af77133ee8e24b0d5cf5fa7ecbc16a4fa93f11ee0d ]]; then
