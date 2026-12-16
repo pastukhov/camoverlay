@@ -60,6 +60,8 @@ if [[ ${zxing_hash%% *} != bba7724e02a997cec38213af77133ee8e24b0d5cf5fa7ecbc16a4
 fi
 mapfile -d '' -t sources < <(find "$app_dir/src" -name '*.java' -print0 | LC_ALL=C sort -z)
 "$javac" --release 8 -encoding UTF-8 -classpath "$android_jar:$zxing_jar" -d "$tmp/classes" "${sources[@]}"
+"$javac" --release 8 -encoding UTF-8 -classpath "$tmp/classes:$android_jar:$zxing_jar" -d "$tmp/tests" "$app_dir/tests/qr/PairingTest.java"
+"${JAVA_HOME:+"$JAVA_HOME/bin/"}java" -classpath "$tmp/tests:$tmp/classes:$android_jar:$zxing_jar" com.local.camoverlay.PairingTest
 mapfile -d '' -t classes < <(find "$tmp/classes" -name '*.class' -print0 | LC_ALL=C sort -z)
 "$build_tools/d8" --release --min-api 17 --lib "$android_jar" --output "$tmp" "${classes[@]}" "$zxing_jar"
 "$build_tools/aapt2" compile --dir "$app_dir/res" -o "$tmp/resources.zip"

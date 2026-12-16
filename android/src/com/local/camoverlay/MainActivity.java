@@ -37,6 +37,10 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
+import org.json.JSONObject;
 import java.net.NetworkInterface;
 import java.security.cert.Certificate;
 import java.security.cert.CertificateException;
@@ -208,6 +212,7 @@ public class MainActivity extends Activity {
         LinearLayout status = card(panels[OVERVIEW], "Подключение");
         summary = rowLabel("");
         status.addView(summary);
+        if (tv) addAction(status, tonalButton("Настроить с телефона", v -> startSetup()));
         addAction(status, tonalButton("Настроить MQTT", v -> openPage(CONNECTION, true)));
         access = tonalButton("", v -> openPage(PERMISSIONS, true));
         addAction(status, access);
@@ -215,6 +220,9 @@ public class MainActivity extends Activity {
 
     private void buildConnection(Bundle state) {
         LinearLayout broker = card(panels[CONNECTION], "Подключение MQTT");
+        if (tv && prefs.host().isEmpty()) {
+            addAction(broker, tonalButton("Настроить с телефона по QR", v -> startSetup()));
+        }
         edHost = field(broker, "Адрес брокера", prefs.host(), InputType.TYPE_CLASS_TEXT);
         edHost.setHint("192.168.1.10");
         edPort = field(broker, "Порт", String.valueOf(prefs.port()), InputType.TYPE_CLASS_NUMBER);
@@ -443,7 +451,10 @@ public class MainActivity extends Activity {
                 bytes.write(buffer, 0, count);
             }
         }
-        byte[] content = bytes.toByteArray();
+        return validateCa(bytes.toByteArray());
+    }
+
+    private String validateCa(byte[] content) throws IOException, CertificateException {
         String pem = new String(content, "US-ASCII").trim();
         if (!pem.startsWith("-----BEGIN CERTIFICATE-----")
                 || !pem.endsWith("-----END CERTIFICATE-----") || pem.contains("PRIVATE KEY")) {
@@ -473,35 +484,220 @@ public class MainActivity extends Activity {
                 || !prefs.device().equals(edDevice.getText().toString().trim()) || prefs.tls() != swTls.isChecked();
     }
 
-    private void showPairingCode() {
-        if (pairingChanged()) {
-            Toast.makeText(this, "Сначала сохраните изменения подключения", Toast.LENGTH_LONG).show();
+    private void pairingProblem(String message, EditText field) {
+        new AlertDialog.Builder(this).setTitle("QR для пульта")
+                .setMessage(message)
+                .setPositiveButton("Настроить MQTT", (dialog, which) -> {
+                    openPage(CONNECTION, false);
+                    field.requestFocus();
+                    field.setSelection(field.length());
+                })
+                .setNegativeButton("Закрыть", null).show();
+    }
+
+    private AlertDialog setupDialog;
+    private ServerSocket setupServer;
+    private final Runnable expireSetup = () -> {
+        if (setupDialog != null) {
+            setupDialog.dismiss();
+            setupError("Время вышло. Откройте новый QR на телевизоре.");
+        }
+    };
+
+    @Override protected void onStop() {
+        if (setupDialog != null) {
+            AlertDialog current = setupDialog;
+            stopSetup(current);
+            current.dismiss();
+        }
+        super.onStop();
+    }
+
+    private void setupError(String message) {
+        new AlertDialog.Builder(this).setTitle("Настройка с телефона").setMessage(message)
+                .setPositiveButton("Повторить", (d, w) -> startSetup())
+                .setNegativeButton("Закрыть", null).show();
+    }
+
+    private void startSetup() {
+        if (Build.VERSION.SDK_INT < 21) {
+            pairingProblem("Для настройки с телефона нужен Android 5 или новее.", edHost);
             return;
         }
-        String pairing = TvPairing.uri(prefs.host(), prefs.port(), prefs.tls(), prefs.device());
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Настройка с телефона")
+                .setMessage("Поиск локальной сети…").setNegativeButton("Отмена", null).show();
+        setupDialog = dialog;
+        dialog.setOnDismissListener(d -> stopSetup(dialog));
+        new Thread(() -> {
+            try (ServerSocket server = new ServerSocket()) {
+                InetAddress ip = localAddress(true);
+                if (ip == null) throw new IOException();
+                server.bind(new InetSocketAddress(ip, 0), 2);
+                server.setSoTimeout(300000);
+                SetupLink link = SetupLink.create((InetSocketAddress) server.getLocalSocketAddress());
+                ui.post(() -> {
+                    if (setupDialog != dialog || !dialog.isShowing()) {
+                        closeServer(server);
+                        return;
+                    }
+                    stopSetup(dialog);
+                    dialog.dismiss();
+                    try {
+                        AlertDialog qr = new AlertDialog.Builder(this)
+                                .setTitle("CamOverlay Remote · 5 мин · " + link.verificationCode())
+                                .setView(qrImage(link.qr())).setNegativeButton("Закрыть", null).create();
+                        qr.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE
+                                | android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                        setupServer = server;
+                        setupDialog = qr;
+                        qr.setOnDismissListener(d -> stopSetup(qr));
+                        qr.show();
+                        ui.postDelayed(expireSetup, 300000);
+                    } catch (WriterException error) {
+                        closeServer(server);
+                        setupError("Не удалось создать QR.");
+                    }
+                });
+                while (!server.isClosed()) {
+                    try (Socket client = server.accept()) {
+                        String data;
+                        try {
+                            data = link.receive(client);
+                        } catch (Exception invalid) {
+                            continue;
+                        }
+                        ui.post(() -> {
+                            if (setupServer != server || !setupDialog.isShowing()) return;
+                            AlertDialog qr = setupDialog;
+                            stopSetup(qr);
+                            qr.dismiss();
+                            confirmSetup(data);
+                        });
+                        return;
+                    }
+                }
+            } catch (IOException | SecurityException error) {
+                ui.post(() -> {
+                    if (setupDialog == dialog && dialog.isShowing()) {
+                        dialog.dismiss();
+                        setupError("Подключите ТВ и телефон к одной локальной сети с IPv4.");
+                    }
+                });
+            }
+        }, "tv-setup").start();
+    }
+
+    private void stopSetup(AlertDialog dialog) {
+        if (dialog != setupDialog) return;
+        ui.removeCallbacks(expireSetup);
+        setupDialog = null;
+        if (setupServer != null) closeServer(setupServer);
+        setupServer = null;
+    }
+
+    private static void closeServer(ServerSocket server) {
+        try { server.close(); } catch (IOException ignored) {}
+    }
+
+    private void confirmSetup(String data) {
+        try {
+            JSONObject config = new JSONObject(data);
+            String host = config.getString("host"), device = config.getString("device");
+            String user = config.getString("user"), pass = config.getString("password");
+            String url = config.getString("url"), ca = config.getString("ca");
+            int port = config.getInt("port");
+            boolean tls = config.getBoolean("tls"), auto = config.getBoolean("auto");
+            if (TvPairing.uri(host, port, tls, device) == null || user.length() > 256
+                    || pass.length() > 1024 || url.length() > 2048 || ca.length() > MAX_CA_BYTES
+                    || (!ca.isEmpty() && !tls)) throw new IllegalArgumentException();
+            if (!ca.isEmpty()) validateCa(ca.getBytes("US-ASCII"));
+            AlertDialog confirm = new AlertDialog.Builder(this).setTitle("Применить настройки телефона?")
+                    .setMessage("Брокер: " + host + ":" + port + (tls ? " · TLS" : " · без TLS")
+                            + "\nID телевизора: " + device + "\nАвтозапуск: " + (auto ? "да" : "нет")
+                            + "\nНастройки подключения и камеры будут заменены. Сервис перезапустится.")
+                    .setNegativeButton("Отмена", null)
+                    .setPositiveButton("Применить", (d, w) -> {
+                        edHost.setText(host);
+                        edPort.setText(String.valueOf(port));
+                        edDevice.setText(device);
+                        edUser.setText(user);
+                        edPass.setText(pass);
+                        edUrl.setText(url);
+                        swAutostart.setChecked(auto);
+                        swTls.setChecked(tls);
+                        caPem = ca;
+                        saveConfig();
+                    }).show();
+            confirm.getButton(AlertDialog.BUTTON_NEGATIVE).requestFocus();
+        } catch (Exception invalid) {
+            setupError("Проверьте адрес, ID и сертификат брокера на телефоне.");
+        }
+    }
+
+
+    private void showPairingCode() {
+        if (prefs.host().isEmpty() && Build.VERSION.SDK_INT >= 21) {
+            startSetup();
+            return;
+        }
+        String host = edHost.getText().toString().trim();
+        String device = edDevice.getText().toString().trim();
+        int port;
+        try {
+            port = Integer.parseInt(edPort.getText().toString().trim());
+        } catch (NumberFormatException invalid) {
+            port = 0;
+        }
+        if (port < 1 || port > 65535) {
+            pairingProblem("Укажите порт MQTT от 1 до 65535.", edPort);
+            return;
+        }
+        if (!OverlayStyle.validId(device)) {
+            pairingProblem("Для ID устройства используйте от 1 до 64 латинских букв, цифр, дефисов "
+                    + "или подчёркиваний. Например, tv_room. ID определяет топик MQTT.", edDevice);
+            return;
+        }
+        String pairing = TvPairing.uri(host, port, swTls.isChecked(), device);
         if (pairing == null) {
-            Toast.makeText(this, "Сначала сохраните адрес брокера и идентификатор ТВ", Toast.LENGTH_LONG).show();
+            pairingProblem("Укажите IP или имя брокера MQTT без протокола и порта. "
+                    + "Например, 192.168.1.10. Порт укажите в отдельном поле.", edHost);
+            return;
+        }
+        if (pairingChanged()) {
+            new AlertDialog.Builder(this).setTitle("Сохранить настройки перед показом QR?")
+                    .setMessage("Все изменения будут сохранены, а сервис CamOverlay перезапустится.")
+                    .setPositiveButton("Сохранить и показать", (dialog, which) -> {
+                        if (saveConfig()) showPairingCode();
+                    })
+                    .setNegativeButton("Отмена", null).show();
             return;
         }
         try {
-            int side = Math.min(540, Math.min(getResources().getDisplayMetrics().widthPixels,
-                    getResources().getDisplayMetrics().heightPixels) / 2);
-            BitMatrix matrix = TvPairing.matrix(pairing, side);
-            int width = matrix.getWidth();
-            int height = matrix.getHeight();
-            int[] pixels = new int[width * height];
-            for (int y = 0; y < height; y++) {
-                for (int x = 0; x < width; x++) pixels[y * width + x] = matrix.get(x, y) ? Color.BLACK : Color.WHITE;
-            }
-            ImageView image = new ImageView(this);
-            image.setImageBitmap(Bitmap.createBitmap(pixels, width, height, Bitmap.Config.ARGB_8888));
-            image.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-            image.setContentDescription("QR для подключения пульта CamOverlay");
             new AlertDialog.Builder(this).setTitle("Подключить пульт CamOverlay")
-                    .setView(image).setPositiveButton("Закрыть", null).show();
+                    .setView(qrImage(pairing)).setPositiveButton("Закрыть", null).show();
         } catch (WriterException unavailable) {
-            Toast.makeText(this, "QR для этого адреса недоступен", Toast.LENGTH_LONG).show();
+            pairingProblem("Не удалось создать QR. Проверьте адрес брокера или добавьте ТВ "
+                    + "в CamOverlay Remote вручную по ID устройства.", edHost);
         }
+    }
+
+    private ImageView qrImage(String pairing) throws WriterException {
+        int side = Math.min(540, Math.min(getResources().getDisplayMetrics().widthPixels,
+                getResources().getDisplayMetrics().heightPixels) / 2);
+        BitMatrix matrix = TvPairing.matrix(pairing, side);
+        int width = matrix.getWidth();
+        int height = matrix.getHeight();
+        int[] pixels = new int[width * height];
+        for (int y = 0; y < height; y++) {
+            for (int x = 0; x < width; x++) pixels[y * width + x] = matrix.get(x, y) ? Color.BLACK : Color.WHITE;
+        }
+        ImageView image = new ImageView(this);
+        image.setAdjustViewBounds(true);
+        image.setBackgroundColor(Color.WHITE);
+        image.setImageBitmap(Bitmap.createBitmap(pixels, width, height, Bitmap.Config.ARGB_8888));
+        image.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        image.setContentDescription("QR для подключения пульта CamOverlay");
+        return image;
     }
 
     private boolean saveConfig() {
@@ -786,6 +982,11 @@ public class MainActivity extends Activity {
     }
 
     private String localIp() {
+        InetAddress address = localAddress(false);
+        return address == null ? "?" : address.getHostAddress();
+    }
+
+    private InetAddress localAddress(boolean privateOnly) {
         try {
             for (Enumeration<NetworkInterface> en = NetworkInterface.getNetworkInterfaces();
                  en.hasMoreElements(); ) {
@@ -793,12 +994,13 @@ public class MainActivity extends Activity {
                 if (!ni.isUp() || ni.isLoopback()) continue;
                 for (Enumeration<InetAddress> a = ni.getInetAddresses(); a.hasMoreElements(); ) {
                     InetAddress addr = a.nextElement();
-                    if (!addr.isLoopbackAddress() && addr.getAddress().length == 4) {
-                        return addr.getHostAddress();
+                    if (!addr.isLoopbackAddress() && addr.getAddress().length == 4
+                            && (!privateOnly || addr.isSiteLocalAddress())) {
+                        return addr;
                     }
                 }
             }
         } catch (Throwable ignored) {}
-        return "?";
+        return null;
     }
 }
