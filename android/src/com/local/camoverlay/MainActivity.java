@@ -30,7 +30,6 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import com.google.zxing.WriterException;
-import com.google.zxing.common.BitMatrix;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -528,13 +527,14 @@ public class MainActivity extends Activity {
                 .setMessage("Поиск локальной сети…").setNegativeButton("Отмена", null).show();
         setupDialog = dialog;
         dialog.setOnDismissListener(d -> stopSetup(dialog));
+        int size = qrSize();
         new Thread(() -> {
             try (ServerSocket server = new ServerSocket()) {
                 InetAddress ip = localAddress(true);
                 if (ip == null) throw new IOException();
                 server.bind(new InetSocketAddress(ip, 0), 2);
                 server.setSoTimeout(300000);
-                SetupLink link = SetupLink.create((InetSocketAddress) server.getLocalSocketAddress());
+                SetupLink link = TvPairing.readableLink((InetSocketAddress) server.getLocalSocketAddress(), size);
                 ui.post(() -> {
                     if (setupDialog != dialog || !dialog.isShowing()) {
                         closeServer(server);
@@ -545,7 +545,7 @@ public class MainActivity extends Activity {
                     try {
                         AlertDialog qr = new AlertDialog.Builder(this)
                                 .setTitle("CamOverlay Remote · 5 мин · " + link.verificationCode())
-                                .setView(qrImage(link.qr())).setNegativeButton("Закрыть", null).create();
+                                .setView(qrImage(link.qr(), size)).setNegativeButton("Закрыть", null).create();
                         qr.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE
                                 | android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                         setupServer = server;
@@ -576,11 +576,12 @@ public class MainActivity extends Activity {
                         return;
                     }
                 }
-            } catch (IOException | SecurityException error) {
+            } catch (IOException | SecurityException | WriterException error) {
                 ui.post(() -> {
                     if (setupDialog == dialog && dialog.isShowing()) {
                         dialog.dismiss();
-                        setupError("Подключите ТВ и телефон к одной локальной сети с IPv4.");
+                        setupError(error instanceof WriterException ? "Не удалось создать QR."
+                                : "Подключите ТВ и телефон к одной локальной сети с IPv4.");
                     }
                 });
             }
@@ -674,27 +675,24 @@ public class MainActivity extends Activity {
         }
         try {
             new AlertDialog.Builder(this).setTitle("Подключить пульт CamOverlay")
-                    .setView(qrImage(pairing)).setPositiveButton("Закрыть", null).show();
+                    .setView(qrImage(pairing, qrSize())).setPositiveButton("Закрыть", null).show();
         } catch (WriterException unavailable) {
             pairingProblem("Не удалось создать QR. Проверьте адрес брокера или добавьте ТВ "
                     + "в CamOverlay Remote вручную по ID устройства.", edHost);
         }
     }
 
-    private ImageView qrImage(String pairing) throws WriterException {
-        int side = Math.min(540, Math.min(getResources().getDisplayMetrics().widthPixels,
+    private int qrSize() {
+        return Math.min(540, Math.min(getResources().getDisplayMetrics().widthPixels,
                 getResources().getDisplayMetrics().heightPixels) / 2);
-        BitMatrix matrix = TvPairing.matrix(pairing, side);
-        int width = matrix.getWidth();
-        int height = matrix.getHeight();
-        int[] pixels = new int[width * height];
-        for (int y = 0; y < height; y++) {
-            for (int x = 0; x < width; x++) pixels[y * width + x] = matrix.get(x, y) ? Color.BLACK : Color.WHITE;
-        }
+    }
+
+    private ImageView qrImage(String pairing, int size) throws WriterException {
+        int[] pixels = TvPairing.pixels(pairing, size);
         ImageView image = new ImageView(this);
         image.setAdjustViewBounds(true);
         image.setBackgroundColor(Color.WHITE);
-        image.setImageBitmap(Bitmap.createBitmap(pixels, width, height, Bitmap.Config.ARGB_8888));
+        image.setImageBitmap(Bitmap.createBitmap(pixels, size, size, Bitmap.Config.ARGB_8888));
         image.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
         image.setContentDescription("QR для подключения пульта CamOverlay");
         return image;
